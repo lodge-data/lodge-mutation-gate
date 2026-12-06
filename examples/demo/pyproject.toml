@@ -1,0 +1,14 @@
+# A tiny project to try lodge-mutation-gate on. See the README.
+
+[tool.mutation-gate]
+max-mutants = 12
+
+[[tool.mutation-gate.suites]]
+name = "python"
+source = '^src/.*\.py$'
+strategy = "python"
+tests-dir = "tests"
+command = "python -m pytest -q -p no:cacheprovider {tests}"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

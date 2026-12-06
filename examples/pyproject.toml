@@ -1,0 +1,24 @@
+# A repository with a Python package under src/ and a TypeScript app under web/.
+# Copy the [tool.mutation-gate] tables into your own pyproject.toml.
+
+[tool.mutation-gate]
+max-mutants = 12
+# Test files and generated code are never mutated.
+exclude = '(\.test\.[jt]sx?$|(^|/)tests?/|_test\.py$|^src/generated/)'
+
+[[tool.mutation-gate.suites]]
+name = "python"
+source = '^src/.*\.py$'
+strategy = "python"
+tests-dir = "tests"
+command = "python -m pytest -q -x {tests}"
+
+[[tool.mutation-gate.suites]]
+name = "web"
+source = '^web/src/.*\.tsx?$'
+strategy = "stem"
+tests-dir = "web/src"
+cwd = "web"
+command = "npx vitest run {tests}"
+# Reject a mutant that does not type-check before spending a test run on it.
+check = "npx tsc --noEmit -p ."
