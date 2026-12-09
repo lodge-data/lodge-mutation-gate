@@ -1,5 +1,10 @@
 # lodge-mutation-gate
 
+[![PyPI](https://img.shields.io/pypi/v/lodge-mutation-gate)](https://pypi.org/project/lodge-mutation-gate/)
+[![Python](https://img.shields.io/pypi/pyversions/lodge-mutation-gate)](https://pypi.org/project/lodge-mutation-gate/)
+[![ci](https://github.com/lodge-data/lodge-mutation-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/lodge-data/lodge-mutation-gate/actions/workflows/ci.yml)
+[![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 Fail a pull request when deleting a check it adds breaks no test.
 
 A green suite says the tests ran. It does not say they would notice if the code
@@ -196,6 +201,17 @@ pytest
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## From Lodge
+
+`lodge-mutation-gate` is maintained by [Lodge](https://lodgelabs.ai), which
+runs it in production. Lodge's other open-source pieces:
+
+- [`lodge-egress`](https://github.com/lodge-data/lodge-egress): SSRF-safe outbound HTTP
+- [`lodge-verbatim`](https://github.com/lodge-data/lodge-verbatim): prove a quoted passage is really in its source
+- [`lodge-linkage`](https://github.com/lodge-data/lodge-linkage): Fellegi-Sunter record linkage with an undecided band
+- [`gpu-graph`](https://github.com/lodge-data/gpu-graph): million-node graphs in the browser,
+  live in the [quantum exposure map](https://quantum.lodgelabs.ai)
 
 ## License
 

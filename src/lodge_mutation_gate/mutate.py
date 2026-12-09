@@ -167,13 +167,40 @@ def is_dirty(path: Path) -> bool:
     return bool(completed.stdout.strip())
 
 
-def write_atomically(path: Path, content: bytes) -> None:
-    """Replace ``path`` with ``content`` so a kill never leaves half a file."""
+class Stamps:
+    """Modification times for successive versions of one file, each newer than the last.
+
+    Caches keyed on a file's modification time and size can hand back a stale
+    result when a rewrite keeps both. Python's ``__pycache__`` compares whole
+    seconds, so ``x < 0`` replaced with ``False`` (same length) and written in
+    the same second as the original would run the original's bytecode and
+    survive. Every write here is dated at least two seconds (the coarsest
+    common filesystem resolution) after the previous one, and never before
+    now, so no cache entry matches and build tools that compare times rebuild.
+    """
+
+    STEP_NS = 2_000_000_000
+
+    def __init__(self, path: Path) -> None:
+        self._last_ns = path.stat().st_mtime_ns
+
+    def next(self) -> int:
+        self._last_ns = max(time.time_ns(), self._last_ns + self.STEP_NS)
+        return self._last_ns
+
+
+def write_atomically(path: Path, content: bytes, *, mtime_ns: int | None = None) -> None:
+    """Replace ``path`` with ``content`` so a kill never leaves half a file.
+
+    ``mtime_ns``, when given, is the modification time the new file gets.
+    """
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(content)
         os.chmod(temporary, path.stat().st_mode)
+        if mtime_ns is not None:
+            os.utime(temporary, ns=(mtime_ns, mtime_ns))
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
@@ -181,7 +208,7 @@ def write_atomically(path: Path, content: bytes) -> None:
 
 
 @contextmanager
-def _restored_on_exit(path: Path, original: bytes) -> Iterator[None]:
+def _restored_on_exit(path: Path, original: bytes, stamps: Stamps) -> Iterator[None]:
     """Put ``original`` back on exit, on any exception, and on SIGINT, SIGTERM and SIGHUP.
 
     Signal handlers can only be installed from the main thread. Elsewhere the
@@ -190,7 +217,7 @@ def _restored_on_exit(path: Path, original: bytes) -> Iterator[None]:
     installed: dict[signal.Signals, Any] = {}
 
     def restore_and_stop(signum: int, frame: FrameType | None) -> None:
-        write_atomically(path, original)
+        write_atomically(path, original, mtime_ns=stamps.next())
         if signum == signal.SIGINT:
             raise KeyboardInterrupt
         raise SystemExit(128 + signum)
@@ -201,7 +228,7 @@ def _restored_on_exit(path: Path, original: bytes) -> Iterator[None]:
     try:
         yield
     finally:
-        write_atomically(path, original)
+        write_atomically(path, original, mtime_ns=stamps.next())
         for signum, previous in installed.items():
             signal.signal(signum, previous)
 
@@ -272,11 +299,19 @@ def mutate_lines(
     )
 
     mutants: list[Mutant] = []
-    with _restored_on_exit(path, original):
+    stamps = Stamps(path)
+    with _restored_on_exit(path, original, stamps):
         for number in line_numbers:
             text = lines[number - 1].strip()
             verdict, detail = _run_mutant(
-                path, original, number, command=command, cwd=cwd, timeout=limit, check=check_command
+                path,
+                original,
+                number,
+                command=command,
+                cwd=cwd,
+                timeout=limit,
+                check=check_command,
+                stamps=stamps,
             )
             mutants.append(Mutant(line=number, text=text, verdict=verdict, detail=detail))
     return mutants
@@ -291,17 +326,18 @@ def _run_mutant(
     cwd: Path,
     timeout: float,
     check: str | None,
+    stamps: Stamps,
 ) -> tuple[Verdict, str]:
     mutation = mutation_for(path, original, number)
     if mutation.source is None:
         return Verdict.INVALID, mutation.description
-    write_atomically(path, mutation.source)
+    write_atomically(path, mutation.source, mtime_ns=stamps.next())
     try:
         if check is not None and run_command(check, cwd, timeout=timeout).returncode != 0:
             return Verdict.INVALID, f"{mutation.description}, and the check command rejected it"
         outcome = run_command(command, cwd, timeout=timeout)
     finally:
-        write_atomically(path, original)
+        write_atomically(path, original, mtime_ns=stamps.next())
     if outcome.returncode is None:
         return Verdict.TIMEOUT, f"{mutation.description}, and the tests ran past {timeout:.0f}s"
     if outcome.returncode == 0:

@@ -75,6 +75,32 @@ def test_a_covered_guard_is_killed_and_the_file_restored(covered: Path) -> None:
     assert (covered / "guard.py").read_text() == original
 
 
+def test_every_write_is_dated_after_the_last(covered: Path) -> None:
+    # ``x < 0`` and ``False`` are the same length. Python reuses __pycache__
+    # bytecode when size and whole-second mtime match, so a mutant written in
+    # the original's second would run the original's bytecode and survive.
+    # Pin the original's time to now so every mutant falls in that second.
+    guard = covered / "guard.py"
+    now = time.time_ns()
+    os.utime(guard, ns=(now, now))
+    record = (
+        f"{shlex.quote(sys.executable)} -c "
+        "\"import os; s = os.stat('guard.py'); "
+        "open('stamps.txt', 'a').write(f'{s.st_mtime_ns} {s.st_size}\\n')\""
+    )
+
+    mutants = mutate_lines(guard, [2, 4], command=f"{record} && {_pytest()}", cwd=covered)
+
+    assert [m.verdict for m in mutants] == [Verdict.KILLED, Verdict.SURVIVED]
+    # The baseline run, then each mutant: never earlier than the last, never in its second.
+    seen = [int(line.split()[0]) for line in (covered / "stamps.txt").read_text().splitlines()]
+    assert len(seen) == 3
+    gaps = [later - earlier for earlier, later in zip(seen, seen[1:], strict=False)]
+    assert min(gaps) >= 2_000_000_000
+    # The restored original is newer still, so make-style builds redo what a mutant built.
+    assert guard.stat().st_mtime_ns - seen[-1] >= 2_000_000_000
+
+
 def test_an_out_of_range_line_is_a_usage_error(covered: Path) -> None:
     with pytest.raises(MutationError, match="no line 99"):
         mutate_lines(covered / "guard.py", [99], command=_pytest(), cwd=covered)
@@ -363,7 +389,7 @@ def test_sigint_restores_the_file_and_raises_keyboard_interrupt(tmp_path: Path) 
     target.write_bytes(b"original\n")
 
     with pytest.raises(KeyboardInterrupt):
-        with mutate._restored_on_exit(target, b"original\n"):
+        with mutate._restored_on_exit(target, b"original\n", mutate.Stamps(target)):
             target.write_bytes(b"mutant\n")
             os.kill(os.getpid(), signal.SIGINT)
             time.sleep(5)
